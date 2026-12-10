@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Gerador de CI de Transferência</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{
+    --bg:#f5f6f8;
+    --card:#ffffff;
+    --border:#e1e4e9;
+    --text:#1c1f26;
+    --muted:#6b7280;
+    --accent:#2856c9;
+    --accent-hover:#1f43a3;
+    --danger:#c22b2b;
+    --ok:#1f8a4c;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    padding:32px 20px 80px;
+  }
+  h1{font-size:22px;margin:0 0 4px;}
+  .subtitle{color:var(--muted);font-size:14px;margin:0 0 28px;}
+  .wrap{max-width:980px;margin:0 auto;}
+  .card{
+    background:var(--card);
+    border:1px solid var(--border);
+    border-radius:10px;
+    padding:22px 24px;
+    margin-bottom:22px;
+  }
+  .card h2{font-size:16px;margin:0 0 14px;}
+  .step-num{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:22px;height:22px;border-radius:50%;background:var(--accent);
+    color:#fff;font-size:12px;font-weight:600;margin-right:8px;
+  }
+  .dropzone{
+    border:2px dashed var(--border);
+    border-radius:10px;
+    padding:34px 20px;
+    text-align:center;
+    color:var(--muted);
+    cursor:pointer;
+    transition:border-color .15s, background .15s;
+  }
+  .dropzone:hover, .dropzone.drag{
+    border-color:var(--accent);
+    background:#f0f4ff;
+  }
+  .dropzone input{display:none;}
+  .file-info{
+    margin-top:12px;font-size:13px;color:var(--text);
+  }
+  .table-block{
+    border:1px solid var(--border);
+    border-radius:8px;
+    padding:16px 18px;
+    margin-bottom:16px;
+    background:#fafbfc;
+  }
+  .table-block h3{
+    margin:0 0 4px;font-size:15px;
+  }
+  .table-block .meta{
+    color:var(--muted);font-size:12px;margin-bottom:12px;
+  }
+  .fields-grid{
+    display:flex;flex-wrap:wrap;gap:8px 16px;margin-bottom:14px;
+  }
+  .field-chip{
+    display:flex;align-items:center;gap:6px;
+    font-size:13px;
+    background:#fff;
+    border:1px solid var(--border);
+    padding:6px 10px;
+    border-radius:6px;
+    cursor:pointer;
+    user-select:none;
+  }
+  .field-chip input{cursor:pointer;}
+  .field-chip.checked{
+    border-color:var(--accent);
+    background:#eef2ff;
+  }
+  .fixed-cols{
+    border-top:1px solid var(--border);
+    padding-top:12px;
+    margin-top:4px;
+  }
+  .fixed-cols-title{font-size:12.5px;color:var(--muted);margin-bottom:8px;}
+  .fixed-row{
+    display:flex;gap:8px;margin-bottom:8px;align-items:center;
+  }
+  .fixed-row input[type=text]{
+    flex:1;padding:7px 10px;border:1px solid var(--border);border-radius:6px;font-size:13px;
+  }
+  .fixed-row button, .add-fixed-btn{
+    background:none;border:1px solid var(--border);border-radius:6px;
+    padding:6px 10px;font-size:12px;cursor:pointer;color:var(--text);
+  }
+  .fixed-row button:hover{border-color:var(--danger);color:var(--danger);}
+  .add-fixed-btn:hover{border-color:var(--accent);color:var(--accent);}
+  .preview-hint{font-size:12px;color:var(--muted);margin-top:6px;}
+  .btn-primary{
+    background:var(--accent);color:#fff;border:none;border-radius:8px;
+    padding:12px 22px;font-size:14.5px;font-weight:600;cursor:pointer;
+  }
+  .btn-primary:hover{background:var(--accent-hover);}
+  .btn-primary:disabled{background:#a9b6d6;cursor:not-allowed;}
+  .status{
+    margin-top:14px;font-size:13.5px;
+  }
+  .status.ok{color:var(--ok);}
+  .status.err{color:var(--danger);}
+  .hidden{display:none;}
+  .summary-table{
+    width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px;
+  }
+  .summary-table th, .summary-table td{
+    border:1px solid var(--border);padding:5px 8px;text-align:left;
+  }
+  .summary-table th{background:#f0f2f5;}
+  .footer-actions{display:flex;align-items:center;gap:14px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Gerador de CI de Transferência</h1>
+  <p class="subtitle">Transforma as abas de uma planilha Excel em um resumo Word (por tabela, campos-chave e quantidade de registros), pronto para envio ao DBA.</p>
+
+  <div class="card">
+    <h2><span class="step-num">1</span>Selecione a planilha (.xlsx)</h2>
+    <label class="dropzone" id="dropzone">
+      <input type="file" id="fileInput" accept=".xlsx,.xls">
+      <div id="dropzoneText">Clique aqui ou arraste o arquivo Excel<br><span style="font-size:12px;">Cada aba será tratada como uma tabela do banco</span></div>
+    </label>
+    <div class="file-info" id="fileInfo"></div>
+  </div>
+
+  <div class="card hidden" id="tablesCard">
+    <h2><span class="step-num">2</span>Escolha os campos-chave de cada tabela</h2>
+    <p class="preview-hint">Marque os campos que identificam um registro único. O resumo agrupará os registros por essa combinação e contará quantos existem. Você também pode adicionar colunas fixas (ex.: "Tipo de Operação" = "I") que não vêm da planilha.</p>
+    <div id="tablesContainer"></div>
+  </div>
+
+  <div class="card hidden" id="generateCard">
+    <h2><span class="step-num">3</span>Gerar o Word</h2>
+    <div class="footer-actions">
+      <button class="btn-primary" id="generateBtn">Gerar arquivo Word (.docx)</button>
+      <div class="status" id="statusMsg"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+let workbookTables = {}; // { sheetName: { headers: [...], rows: [[...]] } }
+let tableConfig = {};    // { sheetName: { keys: Set, fixed: [{name,value}, ...] } }
+
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+const fileInfo = document.getElementById('fileInfo');
+const tablesCard = document.getElementById('tablesCard');
+const tablesContainer = document.getElementById('tablesContainer');
+const generateCard = document.getElementById('generateCard');
+const generateBtn = document.getElementById('generateBtn');
+const statusMsg = document.getElementById('statusMsg');
+
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('drag');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', e => {
+  if (e.target.files.length) handleFile(e.target.files[0]);
+});
+
+function handleFile(file){
+  fileInfo.textContent = 'Lendo "' + file.name + '"...';
+  const reader = new FileReader();
+  reader.onload = (evt) => {
+    try {
+      const data = new Uint8Array(evt.target.result);
+      const wb = XLSX.read(data, { type: 'array', cellDates: true });
+      workbookTables = {};
+      tableConfig = {};
+      wb.SheetNames.forEach(sheetName => {
+        const ws = wb.Sheets[sheetName];
+        const rows2d = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+        if (!rows2d.length) return;
+        const headers = rows2d[0].map(h => String(h).trim()).filter(h => h !== '');
+        const dataRows = rows2d.slice(1).filter(r => r.some(c => c !== '' && c !== null && c !== undefined));
+        if (!headers.length || !dataRows.length) return;
+        workbookTables[sheetName] = { headers, rows: dataRows };
+        tableConfig[sheetName] = { keys: new Set(), fixed: [{ name: 'Tipo de Operação', value: 'I' }] };
+      });
+      const nTables = Object.keys(workbookTables).length;
+      if (nTables === 0){
+        fileInfo.textContent = 'Não encontrei abas com dados. Verifique o arquivo.';
+        return;
+      }
+      fileInfo.textContent = '"' + file.name + '" carregado — ' + nTables + ' tabela(s) encontrada(s): ' + Object.keys(workbookTables).join(', ');
+      renderTables();
+      tablesCard.classList.remove('hidden');
+      generateCard.classList.remove('hidden');
+      statusMsg.textContent = '';
+      statusMsg.className = 'status';
+    } catch (err){
+      fileInfo.textContent = 'Erro ao ler o arquivo: ' + err.message;
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function renderTables(){
+  tablesContainer.innerHTML = '';
+  Object.keys(workbookTables).forEach(sheetName => {
+    const t = workbookTables[sheetName];
+    const block = document.createElement('div');
+    block.className = 'table-block';
+
+    const title = document.createElement('h3');
+    title.textContent = sheetName;
+    block.appendChild(title);
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = t.rows.length + ' registro(s) · ' + t.headers.length + ' campo(s)';
+    block.appendChild(meta);
+
+    const fieldsGrid = document.createElement('div');
+    fieldsGrid.className = 'fields-grid';
+    t.headers.forEach(h => {
+      const chip = document.createElement('label');
+      chip.className = 'field-chip';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = h;
+      cb.addEventListener('change', () => {
+        if (cb.checked){
+          tableConfig[sheetName].keys.add(h);
+          chip.classList.add('checked');
+        } else {
+          tableConfig[sheetName].keys.delete(h);
+          chip.classList.remove('checked');
+        }
+      });
+      chip.appendChild(cb);
+      const span = document.createElement('span');
+      span.textContent = h;
+      chip.appendChild(span);
+      fieldsGrid.appendChild(chip);
+    });
+    block.appendChild(fieldsGrid);
+
+    const fixedWrap = document.createElement('div');
+    fixedWrap.className = 'fixed-cols';
+    const fixedTitle = document.createElement('div');
+    fixedTitle.className = 'fixed-cols-title';
+    fixedTitle.textContent = 'Colunas fixas (opcional) — ex.: Tipo de Operação = I';
+    fixedWrap.appendChild(fixedTitle);
+
+    const fixedRowsContainer = document.createElement('div');
+    fixedWrap.appendChild(fixedRowsContainer);
+
+    const addFixedBtn = document.createElement('button');
+    addFixedBtn.className = 'add-fixed-btn';
+    addFixedBtn.textContent = '+ Adicionar coluna fixa';
+    addFixedBtn.addEventListener('click', () => addFixedRow(sheetName, fixedRowsContainer));
+    fixedWrap.appendChild(addFixedBtn);
+
+    // renderiza as colunas fixas já existentes na config (ex.: "Tipo de Operação" = "I" por padrão)
+    tableConfig[sheetName].fixed.forEach(entry => addFixedRow(sheetName, fixedRowsContainer, entry));
+
+    block.appendChild(fixedWrap);
+    tablesContainer.appendChild(block);
+  });
+}
+
+function addFixedRow(sheetName, container, existingEntry){
+  const entry = existingEntry || { name: '', value: '' };
+  if (!existingEntry) tableConfig[sheetName].fixed.push(entry);
+
+  const row = document.createElement('div');
+  row.className = 'fixed-row';
+
+  const nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.placeholder = 'Nome da coluna (ex.: Tipo de Operação)';
+  nameInput.value = entry.name;
+  nameInput.addEventListener('input', () => entry.name = nameInput.value);
+
+  const valueInput = document.createElement('input');
+  valueInput.type = 'text';
+  valueInput.placeholder = 'Valor (ex.: I)';
+  valueInput.value = entry.value;
+  valueInput.addEventListener('input', () => entry.value = valueInput.value);
+
+  const removeBtn = document.createElement('button');
+  removeBtn.textContent = 'Remover';
+  removeBtn.addEventListener('click', () => {
+    const idx = tableConfig[sheetName].fixed.indexOf(entry);
+    if (idx > -1) tableConfig[sheetName].fixed.splice(idx, 1);
+    row.remove();
+  });
+
+  row.appendChild(nameInput);
+  row.appendChild(valueInput);
+  row.appendChild(removeBtn);
+  container.appendChild(row);
+}
+
+function formatCell(v){
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date){
+    const m = v.getMonth() + 1, d = v.getDate(), y = v.getFullYear();
+    return m + '/' + d + '/' + y;
+  }
+  return String(v).trim();
+}
+
+function pad2(n){ return String(n).padStart(2, '0'); }
+
+function sqlLiteral(v){
+  if (v === null || v === undefined || v === '') return 'NULL';
+  if (v instanceof Date){
+    const y = v.getFullYear(), m = pad2(v.getMonth() + 1), d = pad2(v.getDate());
+    return `'${y}-${m}-${d}'`;
+  }
+  if (typeof v === 'number') return String(v);
+  const s = String(v).trim();
+  // valores numéricos vindos como texto (ex.: "1,23") continuam como texto, entre aspas
+  return `'${s.replace(/'/g, "''")}'`;
+}
+
+function buildQueryForTable(tableName, keys, groupsRaw){
+  if (!keys.length || !groupsRaw.length) return '';
+  const clauses = groupsRaw.map(rawVals =>
+    '(' + keys.map((k, i) => `${k} = ${sqlLiteral(rawVals[i])}`).join(' AND ') + ')'
+  );
+  return `SELECT *\nFROM ${tableName}\nWHERE ${clauses.join('\n   OR ')};`;
+}
+
+function buildSummaries(){
+  const summaries = [];
+  Object.keys(workbookTables).forEach(sheetName => {
+    const cfg = tableConfig[sheetName];
+    const keys = Array.from(cfg.keys);
+    if (!keys.length) return; // skip tables with no key selected
+    const t = workbookTables[sheetName];
+    const keyIdx = keys.map(k => t.headers.indexOf(k));
+
+    // Agrupa registro a registro: toda linha cuja combinação dos campos-chave
+    // selecionados seja igual entra no mesmo grupo, e o grupo soma a contagem
+    // (em vez de listar cada registro individualmente).
+    const groups = new Map();
+    t.rows.forEach(row => {
+      const keyVals = keyIdx.map(i => formatCell(row[i]));
+      const rawVals = keyIdx.map(i => row[i]);
+      const groupKey = keyVals.join('\u0001');
+      if (!groups.has(groupKey)) groups.set(groupKey, { values: keyVals, raw: rawVals, count: 0 });
+      groups.get(groupKey).count++;
+    });
+
+    const fixed = cfg.fixed.filter(f => f.name.trim() !== '');
+    const columns = fixed.map(f => f.name.trim()).concat(keys).concat(['Registros']);
+
+    const sortedGroups = Array.from(groups.values()).sort((a, b) => {
+      for (let i = 0; i < a.values.length; i++){
+        if (a.values[i] !== b.values[i]) return a.values[i] < b.values[i] ? -1 : 1;
+      }
+      return 0;
+    });
+
+    const outRows = sortedGroups.map(g => fixed.map(f => f.value).concat(g.values).concat([String(g.count)]));
+    const query = buildQueryForTable(sheetName, keys, sortedGroups.map(g => g.raw));
+
+    summaries.push({
+      tableName: sheetName,
+      columns,
+      rows: outRows,
+      totalRegistros: t.rows.length,
+      query
+    });
+  });
+  return summaries;
+}
+
+function escapeXml(s){
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildDocumentXml(summaries){
+  const parts = [];
+  parts.push(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:body>`);
+
+  parts.push(`<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>CI de Transferência</w:t></w:r></w:p>`);
+  const today = new Date();
+  const dateStr = today.getDate() + '/' + (today.getMonth()+1) + '/' + today.getFullYear();
+  parts.push(`<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:color w:val="6B7280"/><w:sz w:val="20"/></w:rPr><w:t>Gerado em ${dateStr}</w:t></w:r></w:p>`);
+  parts.push(`<w:p/>`);
+
+  summaries.forEach(sum => {
+    parts.push(`<w:p><w:pPr><w:spacing w:before="240" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="26"/></w:rPr><w:t>${escapeXml(sum.tableName)}</w:t></w:r></w:p>`);
+    parts.push(`<w:p><w:r><w:rPr><w:i/><w:color w:val="6B7280"/><w:sz w:val="18"/></w:rPr><w:t>${sum.rows.length} combinação(ões) · ${sum.totalRegistros} registro(s) no total</w:t></w:r></w:p>`);
+
+    const nCols = sum.columns.length;
+    const colWidth = Math.floor(9000 / nCols);
+
+    let tbl = `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>` +
+      `<w:top w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>` +
+      `<w:left w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>` +
+      `<w:bottom w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>` +
+      `<w:right w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>` +
+      `<w:insideH w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>` +
+      `<w:insideV w:val="single" w:sz="4" w:space="0" w:color="D1D5DB"/>` +
+      `</w:tblBorders></w:tblPr><w:tblGrid>`;
+    for (let i = 0; i < nCols; i++) tbl += `<w:gridCol w:w="${colWidth}"/>`;
+    tbl += `</w:tblGrid>`;
+
+    // header row
+    tbl += `<w:tr>`;
+    sum.columns.forEach(col => {
+      tbl += `<w:tc><w:tcPr><w:tcW w:w="${colWidth}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="EEF2FF"/></w:tcPr>` +
+        `<w:p><w:r><w:rPr><w:b/><w:sz w:val="20"/></w:rPr><w:t>${escapeXml(col)}</w:t></w:r></w:p></w:tc>`;
+    });
+    tbl += `</w:tr>`;
+
+    // data rows
+    sum.rows.forEach(row => {
+      tbl += `<w:tr>`;
+      row.forEach(cell => {
+        tbl += `<w:tc><w:tcPr><w:tcW w:w="${colWidth}" w:type="dxa"/></w:tcPr>` +
+          `<w:p><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>${escapeXml(cell)}</w:t></w:r></w:p></w:tc>`;
+      });
+      tbl += `</w:tr>`;
+    });
+
+    tbl += `</w:tbl>`;
+    parts.push(tbl);
+    parts.push(`<w:p/>`);
+
+    if (sum.query){
+      parts.push(`<w:p><w:pPr><w:spacing w:before="80" w:after="40"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="18"/><w:color w:val="6B7280"/></w:rPr><w:t>Query de seleção</w:t></w:r></w:p>`);
+      const queryLines = sum.query.split('\n').map(l => escapeXml(l));
+      const runs = queryLines
+        .map((l, idx) => (idx === 0 ? '' : '<w:br/>') + `<w:t xml:space="preserve">${l}</w:t>`)
+        .join('');
+      parts.push(`<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F5F6F8"/><w:spacing w:after="120"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="18"/></w:rPr>${runs}</w:r></w:p>`);
+    }
+  });
+
+  parts.push(`</w:body></w:document>`);
+  return parts.join('\n');
+}
+
+async function buildDocx(summaries){
+  const zip = new JSZip();
+
+  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+</Types>`);
+
+  zip.folder('_rels').file('.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`);
+
+  const wordFolder = zip.folder('word');
+  wordFolder.file('document.xml', buildDocumentXml(summaries));
+  wordFolder.file('styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>
+<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:tblPr><w:tblBorders>
+<w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+<w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+<w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+<w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+<w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+<w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+</w:tblBorders></w:tblPr></w:style>
+</w:styles>`);
+  wordFolder.folder('_rels').file('document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`);
+
+  const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  return blob;
+}
+
+generateBtn.addEventListener('click', async () => {
+  statusMsg.textContent = '';
+  statusMsg.className = 'status';
+
+  const summaries = buildSummaries();
+  if (!summaries.length){
+    statusMsg.textContent = 'Selecione pelo menos um campo-chave em pelo menos uma tabela.';
+    statusMsg.className = 'status err';
+    return;
+  }
+
+  generateBtn.disabled = true;
+  statusMsg.textContent = 'Gerando arquivo...';
+  try {
+    const blob = await buildDocx(summaries);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'CI_de_Transferencia.docx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    statusMsg.textContent = 'Arquivo gerado e baixado com sucesso: CI_de_Transferencia.docx';
+    statusMsg.className = 'status ok';
+  } catch (err){
+    statusMsg.textContent = 'Erro ao gerar o Word: ' + err.message;
+    statusMsg.className = 'status err';
+  } finally {
+    generateBtn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
