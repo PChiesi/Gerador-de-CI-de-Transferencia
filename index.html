@@ -128,6 +128,9 @@
   }
   .summary-table th{background:#f0f2f5;}
   .footer-actions{display:flex;align-items:center;gap:14px;}
+  .meta-fields{display:flex;flex-wrap:wrap;gap:12px 18px;margin-bottom:14px;}
+  .meta-fields label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;flex:1;min-width:240px;}
+  .meta-fields input{padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:13.5px;font-weight:400;}
 </style>
 </head>
 <body>
@@ -152,6 +155,11 @@
 
   <div class="card hidden" id="generateCard">
     <h2><span class="step-num">3</span>Gerar o Word</h2>
+    <div class="meta-fields">
+      <label>Gerado por<input type="text" id="geradoPor" placeholder="Seu nome"></label>
+      <label>A pedido de<input type="text" id="aPedidoDe" placeholder="Nome de quem pediu a CI"></label>
+    </div>
+    <p class="preview-hint" style="margin:-6px 0 16px;">Esses dois campos aparecem no cabeçalho da CI, logo abaixo da data.</p>
     <div class="footer-actions">
       <button class="btn-primary" id="generateBtn">Gerar arquivo Word (.docx)</button>
       <div class="status" id="statusMsg"></div>
@@ -171,6 +179,9 @@ const tablesContainer = document.getElementById('tablesContainer');
 const generateCard = document.getElementById('generateCard');
 const generateBtn = document.getElementById('generateBtn');
 const statusMsg = document.getElementById('statusMsg');
+const geradoPorInput = document.getElementById('geradoPor');
+const aPedidoDeInput = document.getElementById('aPedidoDe');
+try { geradoPorInput.value = localStorage.getItem('ci-gerado-por') || ''; } catch (e) {}
 
 dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('drag'); });
 dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag'));
@@ -318,22 +329,68 @@ function addFixedRow(sheetName, container, existingEntry){
   container.appendChild(row);
 }
 
+function pad2(n){ return String(n).padStart(2, '0'); }
+
+// Datas sempre no padrão brasileiro: dd/mm/aaaa (com hh:mm:ss só quando a célula tem hora).
+// Arredonda para o minuto mais próximo: a leitura do Excel pode trazer segundos "quebrados"
+// (ex.: 23:59:59 do dia anterior) por causa do fuso horário.
+function normDate(v){
+  return new Date(Math.round(v.getTime() / 60000) * 60000);
+}
+function hasTime(v){
+  return v.getHours() !== 0 || v.getMinutes() !== 0 || v.getSeconds() !== 0;
+}
+function formatDateBR(v){
+  v = normDate(v);
+  const s = pad2(v.getDate()) + '/' + pad2(v.getMonth() + 1) + '/' + v.getFullYear();
+  return hasTime(v) ? s + ' ' + pad2(v.getHours()) + ':' + pad2(v.getMinutes()) + ':' + pad2(v.getSeconds()) : s;
+}
+
+// Datas digitadas como texto na planilha: dd/mm/aaaa (padrão brasileiro) ou aaaa-mm-dd,
+// com hora opcional. Devolve um Date ou null.
+function parseTextDate(s){
+  let m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+  let d, mo, y, h, mi, se;
+  if (m){ [, d, mo, y, h, mi, se] = m; }
+  else {
+    m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(s);
+    if (!m) return null;
+    [, y, mo, d, h, mi, se] = m;
+  }
+  const dt = new Date(+y, +mo - 1, +d, +(h || 0), +(mi || 0), +(se || 0));
+  if (dt.getFullYear() !== +y || dt.getMonth() !== +mo - 1 || dt.getDate() !== +d) return null;
+  return dt;
+}
+
+function asDate(v){
+  if (v instanceof Date) return isNaN(v) ? null : normDate(v);
+  if (typeof v === 'string') return parseTextDate(v.trim());
+  return null;
+}
+
 function formatCell(v){
   if (v === null || v === undefined) return '';
-  if (v instanceof Date){
-    const m = v.getMonth() + 1, d = v.getDate(), y = v.getFullYear();
-    return m + '/' + d + '/' + y;
-  }
+  const dt = asDate(v);
+  if (dt) return formatDateBR(dt);
   return String(v).trim();
 }
 
-function pad2(n){ return String(n).padStart(2, '0'); }
+// Comparação para ordenar: datas pela data, números pelo valor, o resto como texto.
+function compareRaw(a, b){
+  const da = asDate(a), db = asDate(b);
+  if (da && db) return da - db;
+  if (typeof a === 'number' && typeof b === 'number') return a - b;
+  const sa = formatCell(a), sb = formatCell(b);
+  return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
 
 function sqlLiteral(v){
   if (v === null || v === undefined || v === '') return 'NULL';
-  if (v instanceof Date){
-    const y = v.getFullYear(), m = pad2(v.getMonth() + 1), d = pad2(v.getDate());
-    return `'${y}-${m}-${d}'`;
+  const dt = asDate(v);
+  if (dt){
+    return hasTime(dt)
+      ? `TO_DATE('${formatDateBR(dt)}', 'DD/MM/YYYY HH24:MI:SS')`
+      : `TO_DATE('${formatDateBR(dt)}', 'DD/MM/YYYY')`;
   }
   if (typeof v === 'number') return String(v);
   const s = String(v).trim();
@@ -374,8 +431,9 @@ function buildSummaries(){
     const columns = fixed.map(f => f.name.trim()).concat(keys).concat(['Registros']);
 
     const sortedGroups = Array.from(groups.values()).sort((a, b) => {
-      for (let i = 0; i < a.values.length; i++){
-        if (a.values[i] !== b.values[i]) return a.values[i] < b.values[i] ? -1 : 1;
+      for (let i = 0; i < a.raw.length; i++){
+        const c = compareRaw(a.raw[i], b.raw[i]);
+        if (c) return c;
       }
       return 0;
     });
@@ -403,7 +461,11 @@ function escapeXml(s){
     .replace(/'/g, '&apos;');
 }
 
-function buildDocumentXml(summaries){
+function headerLine(text){
+  return `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr><w:r><w:rPr><w:color w:val="6B7280"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r></w:p>`;
+}
+
+function buildDocumentXml(summaries, meta){
   const parts = [];
   parts.push(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -411,8 +473,10 @@ function buildDocumentXml(summaries){
 
   parts.push(`<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t>CI de Transferência</w:t></w:r></w:p>`);
   const today = new Date();
-  const dateStr = today.getDate() + '/' + (today.getMonth()+1) + '/' + today.getFullYear();
-  parts.push(`<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:color w:val="6B7280"/><w:sz w:val="20"/></w:rPr><w:t>Gerado em ${dateStr}</w:t></w:r></w:p>`);
+  const dateStr = pad2(today.getDate()) + '/' + pad2(today.getMonth() + 1) + '/' + today.getFullYear();
+  parts.push(headerLine('Gerado em ' + dateStr));
+  if (meta && meta.geradoPor) parts.push(headerLine('Gerado por: ' + meta.geradoPor));
+  if (meta && meta.aPedidoDe) parts.push(headerLine('A pedido de: ' + meta.aPedidoDe));
   parts.push(`<w:p/>`);
 
   summaries.forEach(sum => {
@@ -469,7 +533,7 @@ function buildDocumentXml(summaries){
   return parts.join('\n');
 }
 
-async function buildDocx(summaries){
+async function buildDocx(summaries, meta){
   const zip = new JSZip();
 
   zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -486,7 +550,7 @@ async function buildDocx(summaries){
 </Relationships>`);
 
   const wordFolder = zip.folder('word');
-  wordFolder.file('document.xml', buildDocumentXml(summaries));
+  wordFolder.file('document.xml', buildDocumentXml(summaries, meta));
   wordFolder.file('styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
 <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>
@@ -522,7 +586,9 @@ generateBtn.addEventListener('click', async () => {
   generateBtn.disabled = true;
   statusMsg.textContent = 'Gerando arquivo...';
   try {
-    const blob = await buildDocx(summaries);
+    const meta = { geradoPor: geradoPorInput.value.trim(), aPedidoDe: aPedidoDeInput.value.trim() };
+    try { localStorage.setItem('ci-gerado-por', meta.geradoPor); } catch (e) {}
+    const blob = await buildDocx(summaries, meta);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
